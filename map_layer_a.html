@@ -1,0 +1,548 @@
+
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <meta charset="UTF-8"/>
+        <title>kepler.gl embedded map</title>
+
+        <!--Uber Font-->
+        <link rel="stylesheet" href="https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/uber-fonts/4.0.0/superfine.css">
+
+        <!--Kepler css-->
+        <link href="https://unpkg.com/kepler.gl@3.3.0-alpha.37/umd/keplergl.min.css" rel="stylesheet">
+
+        <!--MapBox css-->
+        <link href="https://api.tiles.mapbox.com/mapbox-gl-js/v1.1.1/mapbox-gl.css" rel="stylesheet">
+        <link href="https://unpkg.com/maplibre-gl@^3/dist/maplibre-gl.css" rel="stylesheet">
+
+        <!-— facebook open graph tags -->
+        <meta property="og:url" content="http://kepler.gl/" />
+        <meta property="og:title" content="Large-scale WebGL-powered Geospatial Data Visualization Tool" />
+        <meta property="og:description" content="Kepler.gl is a powerful web-based geospatial data analysis tool. Built on a high performance rendering engine and designed for large-scale data sets." />
+        <meta property="og:site_name" content="kepler.gl" />
+        <meta property="og:image" content="https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/kepler.gl-meta-tag.png" />
+        <meta property="og:image:type" content="image/png" />
+        <meta property="og:image:width" content="800" />
+        <meta property="og:image:height" content="800" />
+
+        <!-— twitter card tags -->
+        <meta name="twitter:card" content="summary_large_image">
+        <meta name="twitter:site" content="@openjsf">
+        <meta name="twitter:creator" content="@openjsf">
+        <meta name="twitter:title" content="Large-scale WebGL-powered Geospatial Data Visualization Tool">
+        <meta name="twitter:description" content="Kepler.gl is a powerful web-based geospatial data analysis tool. Built on a high performance rendering engine and designed for large-scale data sets.">
+        <meta name="twitter:image" content="https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/kepler.gl-meta-tag.png" />
+
+        <!--
+          Load React/Redux and the other UMD peer dependencies as ES modules.
+          React >= 19 no longer ships UMD builds, so we pull everything from an
+          ESM CDN (esm.sh) and re-expose them on window as the globals that the
+          kepler.gl UMD bundle (and the inline scripts below) expect.
+
+          IMPORTANT: this file must keep working as a standalone file, i.e. opened
+          directly from disk via the file:// protocol. Native ES module scripts
+          are always fetched with CORS semantics and a file:// document has an
+          opaque (null) origin, so the browser refuses to load native modules or
+          import maps locally. To keep the standalone-file behaviour we run
+          es-module-shims in "shim mode" (importmap-shim / module-shim tags): it
+          is a classic script (loads fine from file://) that resolves the import
+          map and executes the modules as blob: URLs, sidestepping that
+          restriction. The import map pins a single React instance and uses
+          external= so react-redux / styled-components reuse it (otherwise React
+          hooks break).
+        -->
+        <script>
+          // Trigger es-module-shims "shim mode" so it always parses the
+          // importmap-shim / module-shim tags below instead of deferring to the
+          // native loader (which fails under file://).
+          window.esmsInitOptions = {shimMode: true};
+        </script>
+        <script>
+          // Replace the loading overlay with an error message.
+          // Safe to call at any time — once React has mounted and removed
+          // #kepler-load-screen this becomes a no-op.
+          window._keplerShowLoadError = function(msg) {
+            var loadScreen = document.getElementById('kepler-load-screen');
+            if (!loadScreen) return;
+            var spinner = loadScreen.querySelector('.kepler-spinner');
+            var label = loadScreen.querySelector('.kepler-load-label');
+            if (spinner) spinner.style.display = 'none';
+            if (label) label.style.display = 'none';
+            var errEl = document.createElement('div');
+            errEl.className = 'kepler-load-error';
+            errEl.textContent = msg || 'Failed to load the map. Check your internet connection and reload the page.';
+            loadScreen.appendChild(errEl);
+          };
+          // Catch unhandled promise rejections (e.g. ES module imports failing
+          // inside the module-shim script before loadScript is ever called).
+          window.addEventListener('unhandledrejection', function(event) {
+            console.error('kepler.gl: unhandled rejection during map load', event.reason);
+            window._keplerShowLoadError('Failed to load the map. Check your internet connection and reload the page.');
+          });
+        </script>
+        <script src="https://unpkg.com/es-module-shims@2.8.1/dist/es-module-shims.js" crossorigin="anonymous"></script>
+        
+        <script type="importmap-shim">
+          {
+            "imports": {
+              "react": "https://esm.sh/react@19.1.0",
+              "react/jsx-runtime": "https://esm.sh/react@19.1.0/jsx-runtime",
+              "react-dom": "https://esm.sh/react-dom@19.1.0?external=react",
+              "react-dom/client": "https://esm.sh/react-dom@19.1.0/client?external=react",
+              "redux": "https://esm.sh/redux@5.0.1",
+              "react-redux": "https://esm.sh/react-redux@9.3.0?external=react,react-dom,redux",
+              "styled-components": "https://esm.sh/styled-components@6.1.19?external=react,react-dom"
+            }
+          }
+        </script>
+
+        <!--
+          Expose the ES modules as globals for the UMD kepler.gl bundle, then load
+          the kepler.gl UMD script and the app bootstrap script only after those
+          globals are available. The kepler.gl UMD bundle is a classic script
+          (which loads fine from file://), so it is injected dynamically here once
+          the globals are in place to guarantee the correct ordering.
+        -->
+        <script type="module-shim">
+          import * as React from 'react';
+          import * as ReactDOM from 'react-dom';
+          import * as ReactDOMClient from 'react-dom/client';
+          import * as Redux from 'redux';
+          import * as ReactRedux from 'react-redux';
+          import * as StyledComponents from 'styled-components';
+
+          // esm.sh namespaces expose the module's default export under .default.
+          // Normalize so the globals match the shape the React 18 UMD builds had:
+          // - React / Redux / ReactRedux keep their full namespace (named exports).
+          // - ReactDOM merges the classic + client entry so both createPortal and
+          //   createRoot are available (createRoot moved to react-dom/client in v19).
+          // - styled-components' global must be the callable default (styled) with
+          //   its named exports (ThemeProvider, withTheme, css, keyframes, ...)
+          //   attached, since the kepler.gl bundle relies on both.
+          window.React = React.default || React;
+          window.ReactDOM = Object.assign({}, ReactDOM.default || ReactDOM, ReactDOMClient);
+          window.Redux = Redux.default || Redux;
+          window.ReactRedux = ReactRedux.default || ReactRedux;
+          window.styled = Object.assign(StyledComponents.default, StyledComponents);
+
+          function loadScript(src) {
+            return new Promise(function(resolve, reject) {
+              var script = document.createElement('script');
+              script.src = src;
+              script.crossOrigin = 'anonymous';
+              script.onload = resolve;
+              script.onerror = reject;
+              document.head.appendChild(script);
+            });
+          }
+
+          // Load the kepler.gl UMD bundle after the globals are in place, then run
+          // the app bootstrap scripts (marked as type="text/kepler-bootstrap").
+          loadScript("https://unpkg.com/kepler.gl@3.3.0-alpha.37/umd/keplergl.min.js")
+            .then(function() {
+              var bootstraps = document.querySelectorAll('script[type="text/kepler-bootstrap"]');
+              bootstraps.forEach(function(node) {
+                var script = document.createElement('script');
+                script.text = node.textContent;
+                document.body.appendChild(script);
+              });
+            })
+            .catch(function(error) {
+              console.error('kepler.gl: failed to load UMD bundle', error);
+              window._keplerShowLoadError('Failed to load the map bundle. Check your internet connection and reload the page.');
+            });
+        </script>
+        <style type="text/css">
+          body {margin: 0; padding: 0; overflow: hidden;}
+          #app {position: fixed; inset: 0;}
+          #kepler-load-screen {
+            position: fixed;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            background: #29323c;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 20px;
+            z-index: 9999;
+            font-family: ff-clan-web-pro, 'Helvetica Neue', Helvetica, sans-serif;
+            color: #a0a7b4;
+          }
+          #kepler-load-screen .kepler-spinner {
+            width: 48px; height: 48px;
+            border: 4px solid rgba(255,255,255,0.08);
+            border-top-color: #1fbad6;
+            border-radius: 50%;
+            animation: kepler-spin 0.8s linear infinite;
+          }
+          #kepler-load-screen .kepler-load-label {
+            font-size: 13px;
+            letter-spacing: 0.5px;
+          }
+          #kepler-load-screen .kepler-load-error {
+            font-size: 13px;
+            color: #f05e45;
+            max-width: 360px;
+            text-align: center;
+            line-height: 1.5;
+          }
+          @keyframes kepler-spin { to { transform: rotate(360deg); } }
+        </style>
+
+        <!--MapBox token-->
+        <!--
+          SECURITY NOTE: Your Mapbox access token is embedded below in plain text.
+          Anyone with access to this HTML file can see and use this token.
+          Consider using a scoped token with URL restrictions to limit misuse.
+          See: https://docs.mapbox.com/accounts/guides/tokens/#url-restrictions
+        -->
+        <script>
+          /**
+           * Provide your MapBox Token
+           **/
+          window.MAPBOX_TOKEN = "pk.eyJ1IjoidWNmLW1hcGJveCIsImEiOiJjbDBiYzlveHgwdnF0M2NtZzUzZWZuNWZ4In0.l9J8ptz3MKwaU9I4PtCcig";
+          window.WARNING_MESSAGE = 'No Mapbox token provided. Mapbox basemaps will not be available. To enable them, edit this file and set MAPBOX_TOKEN to your Mapbox access key.';
+        </script>
+      </head>
+      <body>
+        <!-- We will put our React component inside this div. -->
+        <div id="app">
+          <div id="kepler-load-screen">
+            <div class="kepler-spinner"></div>
+            <div class="kepler-load-label">Loading map…</div>
+          </div>
+        </div>
+
+        <!--
+          Load our React component. This script is not executed inline: it is run
+          by the module shim in <head> once the kepler.gl UMD bundle (and its
+          global peer dependencies) have finished loading.
+        -->
+        <script type="text/kepler-bootstrap">
+          /* Validate Mapbox Token */
+          if ((MAPBOX_TOKEN || '') === '' || MAPBOX_TOKEN === 'PROVIDE_MAPBOX_TOKEN') {
+            console.warn('[kepler.gl]', WARNING_MESSAGE);
+          }
+
+          const branding = {"appName":"kepler.gl","appWebsite":"http://kepler.gl/","appIcon":null,"appNameColor":"#1FBAD6"};
+
+          /** STORE **/
+          // Pre-seed styleType so the correct basemap fetch starts on the very
+          // first render, avoiding a flash of the default dark basemap.
+          // options.config has the versioned envelope shape: { version, config: { mapStyle, ... } }
+          const savedStyleType = "positron";
+
+          const reducers = (function createReducers(redux, keplerGl, styleType) {
+            return redux.combineReducers({
+              // mount keplerGl reducer
+              keplerGl: keplerGl.keplerGlReducer.initialState({
+                uiState: {
+                  readOnly: true,
+                  currentModal: null,
+                  exportMap: Object.assign({}, keplerGl.INITIAL_UI_STATE.exportMap, branding)
+                },
+                ...(styleType ? {mapStyle: {styleType}} : {})
+              })
+            });
+          }(Redux, KeplerGl, savedStyleType));
+
+          const middleWares = (function createMiddlewares(keplerGl) {
+            return keplerGl.enhanceReduxMiddleware([
+              // Add other middlewares here
+            ]);
+          }(KeplerGl));
+
+          const enhancers = (function craeteEnhancers(redux, middles) {
+            return redux.applyMiddleware(...middles);
+          }(Redux, middleWares));
+
+          const store = (function createStore(redux, enhancers) {
+            return redux.createStore(
+              reducers,
+              {},
+              redux.compose(enhancers)
+            );
+          }(Redux, enhancers));
+          /** END STORE **/
+
+          /** COMPONENTS **/
+          var BrandLogo = (function createBrandLogo(react, branding) {
+            return function BrandLogo(props) {
+              var fixed = Boolean(props && props.fixed);
+              var icon = branding.appIcon
+                ? react.createElement("img", {
+                    src: branding.appIcon,
+                    alt: "",
+                    "aria-hidden": true,
+                    style: {width: "22px", height: "15px", objectFit: "contain"}
+                  })
+                : react.createElement(
+                    "svg",
+                    {width: "22px", height: "15px", viewBox: "0 0 22 15", "aria-hidden": true},
+                    react.createElement(
+                      "g",
+                      {transform: "translate(11, -3) rotate(45.000000)"},
+                      react.createElement("rect", {fill: "#535C6C", x: "0", y: "5", width: "10", height: "10"}),
+                      react.createElement("rect", {fill: "#1FBAD6", x: "5", y: "0", width: "10", height: "10"})
+                    )
+                  );
+
+              return react.createElement(
+                "div",
+                {
+                  className: fixed ? "logo-container" : "side-panel-logo",
+                  style: fixed
+                    ? {position: "fixed", zIndex: 10000, padding: "4px", display: "flex", alignItems: "center"}
+                    : {display: "flex", alignItems: "flex-start"}
+                },
+                react.createElement(
+                  "div",
+                  {style: {marginTop: fixed ? 0 : "3px"}},
+                  icon
+                ),
+                react.createElement(
+                  "div",
+                  {className: "logo__title", style: {marginLeft: "6px"}},
+                  react.createElement(
+                    "a",
+                    {
+                      className: "kepler_gl__logo logo__link",
+                      href: branding.appWebsite,
+                      target: "_blank",
+                      rel: "noopener noreferrer",
+                      style: {
+                        color: branding.appNameColor,
+                        fontFamily: "ff-clan-web-pro, 'Helvetica Neue', Helvetica, sans-serif",
+                        fontSize: "14px",
+                        fontWeight: 600,
+                        letterSpacing: "1.17px",
+                        textDecoration: "none"
+                      }
+                    },
+                    react.createElement("span", {style: {color: branding.appNameColor}}, branding.appName)
+                  ),
+                  !fixed && props && props.version
+                    ? react.createElement(
+                        "div",
+                        {
+                          className: "logo__version",
+                          style: {fontSize: "10px", color: "#a0a7b4", letterSpacing: "0.83px", lineHeight: "14px"}
+                        },
+                        props.version
+                      )
+                    : null
+                )
+              );
+            };
+          }(React, branding));
+
+          /** Custom map control factory to restore export editing and chart display. **/
+          var CustomMapControlFactory = (function createCustomMapControl(react, keplerGl) {
+            var EffectControlFactory = keplerGl.EffectControlFactory;
+            var EffectManagerFactory = keplerGl.EffectManagerFactory;
+            var AnnotationControlFactory = keplerGl.AnnotationControlFactory;
+            var AnnotationManagerFactory = keplerGl.AnnotationManagerFactory;
+            var ChartControlFactory = keplerGl.ChartControlFactory;
+            var ChartManagerFactory = keplerGl.ChartManagerFactory;
+            var MapControlFactory = keplerGl.MapControlFactory;
+
+            if (
+              !EffectControlFactory ||
+              !EffectManagerFactory ||
+              !AnnotationControlFactory ||
+              !AnnotationManagerFactory ||
+              !ChartControlFactory ||
+              !ChartManagerFactory ||
+              !MapControlFactory
+            ) {
+              console.warn('kepler.gl: Export control factories not available, skipping control injection');
+              return null;
+            }
+
+            function ExportMapControlFactory(
+              EffectControl,
+              EffectManager,
+              AnnotationControl,
+              AnnotationManager,
+              ChartControl,
+              ChartManager
+            ) {
+              var args = Array.prototype.slice.call(arguments, 6);
+              var MapControl = MapControlFactory.apply(null, args);
+              var defaultActionComponents = MapControl.defaultActionComponents || [];
+
+              var ExportMapControl = function ExportMapControl(props) {
+                var readOnly = Boolean(props.readOnly);
+                var mapControls = props.mapControls || {};
+                var charts = props.charts || [];
+                var actionComponents = defaultActionComponents.filter(function(ActionComponent) {
+                  return !readOnly || ActionComponent !== AnnotationControl;
+                });
+                if (!readOnly) {
+                  actionComponents = actionComponents.concat([ChartControl, EffectControl]);
+                }
+                var showEffects = !readOnly && Boolean(mapControls.effect && mapControls.effect.active);
+                var showAnnotations = !readOnly && Boolean(mapControls.annotation && mapControls.annotation.active);
+                var showChartPanel = !readOnly && Boolean(mapControls.chart && mapControls.chart.active);
+                var hasPinnedCharts = charts.some(function(chart) { return chart.pinned !== false; });
+                var showCharts = readOnly ? charts.length > 0 : showChartPanel || hasPinnedCharts;
+                var rightPanelVisible = showEffects || showAnnotations || showCharts;
+                return react.createElement(
+                  'div',
+                  {style: {
+                    position: 'absolute',
+                    display: 'flex',
+                    top: (props.top || 0) + 'px',
+                    right: 0,
+                    zIndex: 1,
+                    maxHeight: '100%',
+                    pointerEvents: 'none'
+                  }},
+                  react.createElement(
+                    'div',
+                    {style: {position: 'relative', pointerEvents: 'all'}},
+                    react.createElement(MapControl, Object.assign({}, props, {top: 0, actionComponents: actionComponents}))
+                  ),
+                  rightPanelVisible
+                    ? react.createElement('div', {
+                        style: {
+                          maxHeight: '100%',
+                          overflow: 'hidden',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          pointerEvents: 'all',
+                          marginTop: '10px'
+                        }
+                      },
+                      showAnnotations ? react.createElement(AnnotationManager, null) : null,
+                      showCharts ? react.createElement(ChartManager, {
+                        panelActive: showChartPanel,
+                        isExport: readOnly
+                      }) : null,
+                      showEffects ? react.createElement(EffectManager, null) : null
+                      )
+                    : null
+                );
+              };
+
+              return ExportMapControl;
+            }
+            ExportMapControlFactory.deps = [
+              EffectControlFactory,
+              EffectManagerFactory,
+              AnnotationControlFactory,
+              AnnotationManagerFactory,
+              ChartControlFactory,
+              ChartManagerFactory
+            ].concat(MapControlFactory.deps);
+
+            return [MapControlFactory, ExportMapControlFactory];
+          }(React, KeplerGl));
+
+          var CustomPanelHeaderFactory = (function createCustomPanelHeader(react, keplerGl, BrandLogo) {
+            var PanelHeaderFactory = keplerGl.PanelHeaderFactory;
+            if (!PanelHeaderFactory) {
+              console.warn('kepler.gl: Panel header factory not available, skipping branding injection');
+              return null;
+            }
+
+            function ExportPanelHeaderFactory() {
+              var PanelHeader = PanelHeaderFactory.apply(null, arguments);
+              return function ExportPanelHeader(props) {
+                return react.createElement(
+                  PanelHeader,
+                  Object.assign({}, props, {logoComponent: BrandLogo})
+                );
+              };
+            }
+            ExportPanelHeaderFactory.deps = PanelHeaderFactory.deps;
+            return [PanelHeaderFactory, ExportPanelHeaderFactory];
+          }(React, KeplerGl, BrandLogo));
+
+          var CustomFactories = [CustomMapControlFactory, CustomPanelHeaderFactory].filter(Boolean);
+          var KeplerGlComponent = CustomFactories.length
+            ? KeplerGl.injectComponents(CustomFactories)
+            : KeplerGl.KeplerGl;
+
+          var KeplerElement = (function makeKeplerElement(react, keplerGl, mapboxToken, branding, BrandLogo) {
+            return function App(dimensions) {
+              // Remove the loading overlay after the first render is painted.
+              // useEffect fires post-commit, so this is safe under React 19's
+              // concurrent renderer — the map is visible before the overlay goes away.
+              react.useEffect(function removeLoadScreen() {
+                var loadScreen = document.getElementById('kepler-load-screen');
+                if (loadScreen) loadScreen.remove();
+              }, []);
+              return react.createElement(
+                'div',
+                {style: {position: 'absolute', left: 0, width: '100%', height: '100%'}},
+                react.createElement(BrandLogo, {fixed: true}),
+                react.createElement(KeplerGlComponent, {
+                  mapboxApiAccessToken: mapboxToken,
+                  id: "map",
+                  width: dimensions.width,
+                  height: dimensions.height,
+                  appName: branding.appName,
+                  appWebsite: branding.appWebsite
+                })
+              )
+            }
+          }(React, KeplerGl, MAPBOX_TOKEN, branding, BrandLogo));
+
+          /** Render at the size of the laid-out viewport, including on first mount. **/
+          (function mountMap() {
+            const container = document.getElementById('app');
+            const root = ReactDOM.createRoot(container);
+            let width, height;
+            function renderMap() {
+              if (width === container.clientWidth && height === container.clientHeight) return;
+              width = container.clientWidth;
+              height = container.clientHeight;
+              root.render(React.createElement(
+                ReactRedux.Provider,
+                {store},
+                React.createElement(KeplerElement, {width, height})
+              ));
+            }
+            renderMap();
+            new ResizeObserver(renderMap).observe(container);
+          }());
+
+          /**
+           * Customize map.
+           * In the following section you can use the store object to dispatch Kepler.gl actions
+           * to add new data and customize behavior
+           */
+          (function customize(keplerGl, store) {
+            const datasets = [{"version":"v1","data":{"id":"-m0xfxy","label":"layer_A_locations.csv","color":[143,47,191],"allData":[["A1","A","Taiwan","台灣","Taiwan",23.7,121,"representative point","2025","Paine lists China's threat to take Taiwan by force, and says its coast on the open ocean makes it hard to blockade.","Paine, Foreign Affairs, 2025","course","The Dogs of War","representative point"],["A2","A","Japan","日本","Japan",36.2,138.25,"representative point","1904 and 2025","In Mackinder's outer ring of sea powers. Paine lists China's claims on Japan.","Mackinder 1904; Paine 2025","course","Mackinder, paragraph on the inner and outer crescents; Paine, The Dogs of War","representative point"],["A3","A","Philippines","菲律賓","Philippines",12.88,121.77,"representative point","2025","Paine lists China's claims on the Philippines.","Paine, Foreign Affairs, 2025","course","The Dogs of War","representative point"],["A4","A","Kinmen","金門","Kinmen",24.45,118.35,"island group","1954 to 1958","Shelled by the People's Republic in 1954 and 1958. About two miles from the Chinese port of Xiamen.","Office of the Historian, U.S. Department of State","external","Milestones: The Taiwan Straits Crises, 1954-55 and 1958",null],["A5","A","Matsu","馬祖","Matsu",26.16,119.95,"island group","1954 to 1958","Shelled in 1954 and 1958. About ten miles from Fuzhou.","Office of the Historian, U.S. Department of State","external","Milestones: The Taiwan Straits Crises, 1954-55 and 1958",null],["A6","A","Dachen Islands","大陳","Dachen",28.45,121.88,"island group","1954 to 1955","Shelled in 1954. The Nationalist government agreed to leave in return for an American promise to defend Kinmen and Matsu.","Office of the Historian, U.S. Department of State","external","Milestones: The Taiwan Straits Crises, 1954-55 and 1958",null]],"fields":[{"name":"id","type":"string","format":"","analyzerType":"STRING"},{"name":"layer","type":"string","format":"","analyzerType":"STRING"},{"name":"Place","type":"string","format":"","analyzerType":"STRING"},{"name":"Chinese","type":"string","format":"","analyzerType":"STRING"},{"name":"Label","type":"string","format":"","analyzerType":"STRING"},{"name":"lat","type":"real","format":"","analyzerType":"FLOAT"},{"name":"lon","type":"real","format":"","analyzerType":"FLOAT"},{"name":"point_type","type":"string","format":"","analyzerType":"STRING"},{"name":"period","type":"string","format":"","analyzerType":"STRING"},{"name":"About","type":"string","format":"","analyzerType":"STRING"},{"name":"Source","type":"string","format":"","analyzerType":"STRING"},{"name":"source_type","type":"string","format":"","analyzerType":"STRING"},{"name":"source_location","type":"string","format":"","analyzerType":"STRING"},{"name":"verified_how","type":"string","format":"","analyzerType":"STRING"}],"type":"","metadata":{"id":"-m0xfxy","format":"row","label":"layer_A_locations.csv","size":1690},"disableDataOperation":false}},{"version":"v1","data":{"id":"2wmmh7","label":"layer_B_locations.csv","color":[0,92,255],"allData":[["B1","B","Fuzhou","福州","Fuzhou",26.07,119.3,"city","18th to 19th century","Boats ran from here to Keelung. A longer route towards Sulu started here or at Quanzhou.","Hamashita 2003","course","The emergence of maritime zones; Tribute trade and Ryukyu networks",null],["B2","B","Keelung","基隆","Keelung",25.13,121.74,"city","18th to 19th century","The Taiwan end of the Fuzhou to Keelung route.","Hamashita 2003","course","The emergence of maritime zones",null],["B3","B","Quanzhou","泉州",null,24.87,118.68,"city","16th to 17th century onward","An alternative starting point of the eastern route past the Ryukyu Islands and Taiwan.","Hamashita 2003","course","Tribute trade and Ryukyu networks",null],["B4","B","Naha","那霸","Naha",26.21,127.68,"city","19th century","Port of Okinawa with long-established trade links to Fuzhou.","Hamashita 2003","course","The emergence of maritime zones",null],["B5","B","Taiwan (Dutch base)","台灣（荷蘭據點）","Dutch base",23,120.16,"representative point","16th to 17th century onward","Base of the Dutch East India Company on the eastern route. Hamashita does not name the exact place.","Hamashita 2003","course","Tribute trade and Ryukyu networks","representative point"],["B6","B","Manila","馬尼拉","Manila",14.6,120.98,"city","16th to 17th century onward","Spanish trading centre on the eastern route, where silk was exchanged for silver.","Hamashita 2003","course","Tribute trade and Ryukyu networks",null],["B7","B","Sulu","蘇祿","Sulu",6.05,121,"representative point","16th to 17th century onward","Southern end of the eastern route.","Hamashita 2003","course","Tribute trade and Ryukyu networks","representative point"],["B8","B","Ningbo","寧波","Ningbo",29.87,121.55,"city","historical","Merchants here made their money on coastal and sea trade, and traded with Nagasaki.","Hamashita 2003","course","The emergence of maritime zones",null],["B9","B","Nagasaki","長崎","Nagasaki",32.75,129.88,"city","historical","A market for Ningbo merchants.","Hamashita 2003","course","The emergence of maritime zones",null],["B10","B","Xiamen","廈門",null,24.48,118.09,"city","2001 to today","Faces Kinmen across a few kilometres of water. Ferry and trade links with Kinmen since 2001.","RSIS, Kinmen at the Crossroads","external","Kinmen and the Three New Links",null],["B11","B","Kinmen","金門","Kinmen",24.45,118.35,"island group","2001 to today","Since 2001 the 'mini three links' have allowed limited trade, transport and post with Xiamen. Since 2018 it has imported water from Fujian.","RSIS; Taipei Times, 6 August 2018","external","Kinmen and the Three New Links; news report on the pipeline",null],["B12","B","Jinjiang","晉江",null,24.78,118.55,"city","2018 to today","Source of the water pipeline to Kinmen, which draws on Longhu Lake.","Xinhua, 5 August 2018","external","Fujian starts supplying water to Kinmen",null]],"fields":[{"name":"id","type":"string","format":"","analyzerType":"STRING"},{"name":"layer","type":"string","format":"","analyzerType":"STRING"},{"name":"Place","type":"string","format":"","analyzerType":"STRING"},{"name":"Chinese","type":"string","format":"","analyzerType":"STRING"},{"name":"Label","type":"string","format":"","analyzerType":"STRING"},{"name":"lat","type":"real","format":"","analyzerType":"FLOAT"},{"name":"lon","type":"real","format":"","analyzerType":"FLOAT"},{"name":"point_type","type":"string","format":"","analyzerType":"STRING"},{"name":"period","type":"string","format":"","analyzerType":"STRING"},{"name":"About","type":"string","format":"","analyzerType":"STRING"},{"name":"Source","type":"string","format":"","analyzerType":"STRING"},{"name":"source_type","type":"string","format":"","analyzerType":"STRING"},{"name":"source_location","type":"string","format":"","analyzerType":"STRING"},{"name":"verified_how","type":"string","format":"","analyzerType":"STRING"}],"type":"","metadata":{"id":"2wmmh7","format":"row","label":"layer_B_locations.csv","size":2705},"disableDataOperation":false}},{"version":"v1","data":{"id":"7g8qst","label":"layer_B_routes.csv","color":[192,108,132],"allData":[["R1","B","Fuzhou","Keelung",26.07,119.3,25.13,121.74,"documented pair","18th to 19th century","Boats linked Fuzhou and Keelung.","Hamashita 2003","course","The emergence of maritime zones",null],["R2","B","Naha","Fuzhou",26.21,127.68,26.07,119.3,"documented pair","19th century","Naha had long-established trade links with Fuzhou.","Hamashita 2003","course","The emergence of maritime zones",null],["R3","B","Ningbo","Nagasaki",29.87,121.55,32.75,129.88,"documented pair","historical","Ningbo merchants played an important part in the trade with Nagasaki.","Hamashita 2003","course","The emergence of maritime zones",null],["R4","B","Fuzhou","Manila",26.07,119.3,14.6,120.98,"schematic","16th to 17th century onward","A sketch of the eastern route, which Hamashita places between the Ryukyus, Taiwan and Sulu. It is not the exact sailing route.","Hamashita 2003","course","Tribute trade and Ryukyu networks",null],["R5","B","Xiamen","Kinmen",24.48,118.09,24.45,118.35,"documented pair","2001 to today","Since January 2001 the 'mini three links' have allowed limited trade, transport and post between Xiamen and Kinmen. The ferry takes about thirty minutes.","RSIS, Kinmen at the Crossroads","external","Kinmen and the Three New Links",null],["R6","B","Jinjiang","Kinmen",24.78,118.55,24.45,118.35,"documented pair","2018 to today","Since August 2018 an undersea pipeline has carried fresh water from Jinjiang to Kinmen, under an agreement signed in 2015 to run for thirty years.","Taipei Times, 6 August 2018; Xinhua, 5 August 2018","external","Kinmen starts importing Chinese water; Fujian starts supplying water to Kinmen",null]],"fields":[{"name":"id","type":"string","format":"","analyzerType":"STRING"},{"name":"layer","type":"string","format":"","analyzerType":"STRING"},{"name":"From","type":"string","format":"","analyzerType":"STRING"},{"name":"To","type":"string","format":"","analyzerType":"STRING"},{"name":"lat_from","type":"real","format":"","analyzerType":"FLOAT"},{"name":"lon_from","type":"real","format":"","analyzerType":"FLOAT"},{"name":"lat_to","type":"real","format":"","analyzerType":"FLOAT"},{"name":"lon_to","type":"real","format":"","analyzerType":"FLOAT"},{"name":"route_type","type":"string","format":"","analyzerType":"STRING"},{"name":"period","type":"string","format":"","analyzerType":"STRING"},{"name":"About","type":"string","format":"","analyzerType":"STRING"},{"name":"Source","type":"string","format":"","analyzerType":"STRING"},{"name":"source_type","type":"string","format":"","analyzerType":"STRING"},{"name":"source_location","type":"string","format":"","analyzerType":"STRING"},{"name":"verified_how","type":"string","format":"","analyzerType":"STRING"}],"type":"","metadata":{"id":"7g8qst","format":"row","label":"layer_B_routes.csv","size":1621},"disableDataOperation":false}}];
+            const config = {"version":"v1","config":{"visState":{"filters":[],"layers":[{"id":"l0o4c0v","type":"point","config":{"dataId":"2wmmh7","columnMode":"points","label":"B: Places and ports","color":[31,122,140],"highlightColor":[252,242,26,255],"columns":{"lat":"lat","lng":"lon"},"isVisible":false,"visConfig":{"pulseTrigger":"continuous","pulseTimeField":"","pulseDurationMs":1000,"glowEnabled":false,"glowExtent":2,"glowStrength":0.5,"pulseEnabled":false,"pulseMode":"pulse","pulseSpeed":1,"pulseExpansion":2,"radius":6,"fixedRadius":false,"opacity":0.9,"outline":true,"thickness":2,"strokeColor":[255,255,255],"colorRange":{"name":"Global Warming","type":"sequential","category":"Uber","colors":["#4C0035","#880030","#B72F15","#D6610A","#EF9100","#FFC300"]},"strokeColorRange":{"name":"Global Warming","type":"sequential","category":"Uber","colors":["#4C0035","#880030","#B72F15","#D6610A","#EF9100","#FFC300"]},"radiusRange":[0,50],"filled":true,"billboard":false,"allowHover":true,"showNeighborOnHover":false,"showHighlightColor":true},"hidden":false,"textLabel":[{"field":{"name":"Label","type":"string"},"color":[34,34,34],"size":13,"weight":400,"offset":[0,0],"anchor":"middle","alignment":"bottom","outlineWidth":0,"outlineColor":[255,0,0,255],"background":false,"backgroundColor":[0,0,200,255],"collisionEnabled":false}]},"visualChannels":{"colorField":null,"colorScale":"quantile","strokeColorField":null,"strokeColorScale":"quantile","sizeField":null,"sizeScale":"linear"}},{"id":"cepihnu","type":"point","config":{"dataId":"-m0xfxy","columnMode":"points","label":"A: The frontline picture","color":[181,72,58],"highlightColor":[252,242,26,255],"columns":{"lat":"lat","lng":"lon"},"isVisible":true,"visConfig":{"pulseTrigger":"continuous","pulseTimeField":"","pulseDurationMs":1000,"glowEnabled":false,"glowExtent":2,"glowStrength":0.5,"pulseEnabled":false,"pulseMode":"pulse","pulseSpeed":1,"pulseExpansion":2,"radius":9,"fixedRadius":false,"opacity":0.75,"outline":true,"thickness":2,"strokeColor":[255,255,255],"colorRange":{"name":"Global Warming","type":"sequential","category":"Uber","colors":["#4C0035","#880030","#B72F15","#D6610A","#EF9100","#FFC300"]},"strokeColorRange":{"name":"Global Warming","type":"sequential","category":"Uber","colors":["#4C0035","#880030","#B72F15","#D6610A","#EF9100","#FFC300"]},"radiusRange":[0,50],"filled":true,"billboard":false,"allowHover":true,"showNeighborOnHover":false,"showHighlightColor":true},"hidden":false,"textLabel":[{"field":{"name":"Label","type":"string"},"color":[34,34,34],"size":13,"weight":400,"offset":[0,0],"anchor":"middle","alignment":"top","outlineWidth":0,"outlineColor":[34,34,34,255],"background":false,"backgroundColor":[0,0,200,255],"collisionEnabled":false}]},"visualChannels":{"colorField":null,"colorScale":"quantile","strokeColorField":null,"strokeColorScale":"quantile","sizeField":null,"sizeScale":"linear"}},{"id":"0qv4ilh","type":"line","config":{"dataId":"7g8qst","columnMode":"points","label":"B: Routes and links","color":[31,122,140],"highlightColor":[252,242,26,255],"columns":{"lat0":"lat_from","lng0":"lon_from","lat1":"lat_to","lng1":"lon_to"},"isVisible":false,"visConfig":{"opacity":0.75,"thickness":2,"colorRange":{"name":"Global Warming","type":"sequential","category":"Uber","colors":["#4C0035","#880030","#B72F15","#D6610A","#EF9100","#FFC300"]},"sizeRange":[0,10],"targetColor":null,"targetArrowEnabled":false,"targetArrowShape":"chevron","targetArrowSize":16,"sourceOpacity":0.75,"targetOpacity":0.75,"elevationScale":1},"hidden":false,"textLabel":[{"field":null,"color":[255,255,255],"size":18,"weight":400,"offset":[0,0],"anchor":"start","alignment":"center","outlineWidth":0,"outlineColor":[255,0,0,255],"background":false,"backgroundColor":[0,0,200,255],"collisionEnabled":false}]},"visualChannels":{"colorField":null,"colorScale":"quantile","sizeField":null,"sizeScale":"linear"}}],"effects":[],"annotations":[],"interactionConfig":{"tooltip":{"fieldsToShow":{"-m0xfxy":[{"name":"Place","format":null},{"name":"Chinese","format":null},{"name":"Label","format":null}],"2wmmh7":[{"name":"Place","format":null},{"name":"Chinese","format":null},{"name":"Label","format":null}],"7g8qst":[{"name":"From","format":null},{"name":"To","format":null},{"name":"route_type","format":null}]},"timezone":null,"compareMode":false,"compareType":"absolute","enabled":true},"legend":{"hideInvisibleLayers":false,"enabled":false},"brush":{"size":2.5,"enabled":false},"geocoder":{"limitSearch":false,"color":[255,0,0],"enabled":false},"coordinate":{"enabled":false},"annotation":{"enabled":false},"zoomOpacity":{"controllers":[],"enabled":false}},"layerBlending":"normal","overlayBlending":"normal","splitMaps":[],"animationConfig":{"currentTime":null,"speed":1,"timeFormat":null,"timezone":null},"editor":{"features":[],"visible":true},"layerOrder":["l0o4c0v","cepihnu","0qv4ilh"],"groupBys":[],"joins":[]},"mapState":{"bearing":0,"dragRotate":false,"latitude":26.1356344256894,"longitude":124.17726450688396,"pitch":0,"zoom":4.2019621577681345,"isSplit":false,"isViewportSynced":true,"isZoomLocked":false,"splitMapViewports":[],"maxPitch":60,"mapSplitMode":"SINGLE_MAP","swipeComparePercentage":50,"mapViewMode":"MODE_2D","globe":{"enabled":false,"config":{"atmosphere":true,"hugeHalo":true,"hugeHaloRadius":3.5,"hugeHaloOpacity":0.2,"azimuth":false,"azimuthAngle":45,"terminator":true,"terminatorOpacity":0.35,"basemap":true,"labels":false,"labelsColor":[114.75,114.75,114.75],"adminLines":true,"adminLinesColor":[40,63,93],"water":true,"waterColor":[17,35,48],"surface":true,"surfaceColor":[9,16,29],"backgroundColor":[4,9,17],"stars":true}}},"mapStyle":{"styleType":"positron","topLayerGroups":{"label":true},"visibleLayerGroups":{"label":false,"road":false,"border":false,"building":false,"water":true,"land":true,"3d building":false},"threeDBuildingColor":[232.7874787737094,232.7874787737094,230.92517894351974],"backgroundColor":[0,0,0],"mapStyles":{}},"uiState":{"mapControls":{"mapLegend":{"active":false},"chart":{"active":false},"cameraBookmarks":{"show":false,"settings":{"position":{"x":60,"y":20,"anchorX":"right","anchorY":"top"},"contentHeight":-1}},"mapInfo":{"active":true,"show":true}},"locale":"en","theme":"dark"}}};
+            const info = null;
+
+            const loadedData = keplerGl.KeplerGlSchema.load(
+              datasets,
+              config
+            );
+
+            // The 500 ms delay is a historical workaround for a race where
+            // keplerGl re-initialises and overwrites config applied synchronously.
+            // The pre-seeded styleType above removes the basemap flash on first
+            // render; this dispatch still applies the full saved config (layers,
+            // viewport, layer groups, etc.) once the component has settled.
+            window.setTimeout(() => {
+              store.dispatch(
+                keplerGl.addDataToMap({
+                  datasets: loadedData.datasets,
+                  config: loadedData.config,
+                  info,
+                  options: {
+                    centerMap: false,
+                  },
+                })
+              );
+            }, 500);
+          }(KeplerGl, store))
+        </script>
+      </body>
+    </html>
+  
